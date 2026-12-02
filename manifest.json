@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.snouhaud.meeting-rec",
+  "name": "Meeting recorder",
+  "version": "0.1.0",
+  "author": "Stéphane NOUHAUD (snouhaud)",
+  "license": "MIT",
+  "description": "Record a meeting (your microphone and the computer's sound) from the bar, and get a local transcript with speakers separated, as a Markdown note.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Meeting recorder",
+    "description": "One click to record a meeting, one click to stop: the transcript is made on this computer with meeting-rec.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "language": "fr",
+      "speakers": 0,
+      "diarize": true
+    },
+    "schema": [
+      {
+        "key": "language",
+        "type": "enum",
+        "label": "Language",
+        "options": [
+          "fr",
+          "en",
+          "es",
+          "de",
+          "auto"
+        ],
+        "defaultValue": "fr",
+        "description": "Language spoken in meetings. auto detects it (faster, but may mix languages)."
+      },
+      {
+        "key": "speakers",
+        "type": "integer",
+        "label": "Number of participants (0 = detect)",
+        "min": 0,
+        "max": 20,
+        "step": 1,
+        "defaultValue": 0
+      },
+      {
+        "key": "diarize",
+        "type": "boolean",
+        "label": "Separate participants",
+        "defaultValue": true
+      }
+    ]
+  }
+}
