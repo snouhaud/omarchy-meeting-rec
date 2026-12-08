@@ -43,6 +43,7 @@ BarWidget {
   property double now: Date.now()
   property bool popupOpen: false
   property bool starting: false           // between the click and the first "recording" state
+  property bool stateWatched: false       // the state file has been read at least once
 
   readonly property bool recording: recState === "recording"
   readonly property bool transcribing: recState === "transcribing"
@@ -106,6 +107,15 @@ BarWidget {
   }
 
   // ---------------------------------------------------------------- commands
+  // A FileView whose folder did not exist when it was set up (first use, before
+  // meeting-rec ever ran) never sees the file appear. Setting the path again
+  // once meeting-rec answers arms the watch.
+  function rearmStateWatch() {
+    if (stateWatched) return
+    stateView.path = ""
+    stateView.path = root.stateFile
+  }
+
   function probe() {
     if (!statusProcess.running) statusProcess.running = true
   }
@@ -116,7 +126,7 @@ BarWidget {
   }
 
   function start() {
-    if (cliMissing || recording || transcribing || starting) return
+    if (!cliChecked || cliMissing || recording || transcribing || starting) return
     var cmd = ["systemd-run", "--user", "--collect", "--quiet", "--unit=meeting-rec",
                "--setenv=PATH=" + (Quickshell.env("PATH") || "/usr/bin"),
                "meeting-rec", "start", "--notify", "--language", language]
@@ -135,7 +145,7 @@ BarWidget {
 
   function toggle() {
     if (recording) stop()
-    else if ((recState === "idle" || recState === "error") && !cliMissing && !modelsMissing) start()
+    else if ((recState === "idle" || recState === "error") && cliChecked && !cliMissing && !modelsMissing) start()
     else popupOpen = !popupOpen
   }
 
@@ -171,7 +181,7 @@ BarWidget {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.applyState(text())
+    onLoaded: { root.stateWatched = true; root.applyState(text()) }
     onLoadFailed: root.applyState("")
   }
 
@@ -180,12 +190,16 @@ BarWidget {
   Process {
     id: statusProcess
     running: false
-    command: ["meeting-rec", "status", "--json"]
+    // Through sh: a missing meeting-rec then exits 127 like any failure, whereas a
+    // binary Process cannot start never reports an exit, and the widget would
+    // believe the command is there.
+    command: ["sh", "-c", "command -v meeting-rec >/dev/null 2>&1 || exit 127; exec meeting-rec status --json"]
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: function(exitCode) {
       root.cliChecked = true
       if (exitCode !== 0) { root.cliMissing = true; return }
       root.cliMissing = false
+      root.rearmStateWatch()
       try {
         var obj = JSON.parse(String(statusOut.text || "").trim().split("\n").pop())
         root.modelsMissing = Array.isArray(obj.models_missing) && obj.models_missing.length > 0
@@ -207,6 +221,14 @@ BarWidget {
     running: root.recording
     triggeredOnStart: true
     onTriggered: root.now = Date.now()
+  }
+
+  // Safety net while the state file is not watched yet: ask meeting-rec directly.
+  Timer {
+    interval: 3000
+    repeat: true
+    running: !root.stateWatched && (root.starting || root.recording || root.transcribing)
+    onTriggered: root.probe()
   }
 
   // The state file arrives within a second or two; if not, look at what happened.

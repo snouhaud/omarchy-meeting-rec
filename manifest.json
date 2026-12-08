@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.snouhaud.meeting-rec",
   "name": "Meeting recorder",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Stéphane NOUHAUD (snouhaud)",
   "license": "MIT",
   "description": "Record a meeting (your microphone and the computer's sound) from the bar, and get a local transcript with speakers separated, as a Markdown note.",
