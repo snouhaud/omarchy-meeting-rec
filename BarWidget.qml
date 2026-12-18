@@ -23,6 +23,7 @@ BarWidget {
     ? String(setting("language", "fr")) : "fr"
   readonly property int speakers: Math.max(0, Math.min(20, parseInt(String(setting("speakers", 0)), 10) || 0))
   readonly property bool diarize: setting("diarize", true) !== false
+  readonly property bool review: setting("review", false) === true
 
   // ---------------------------------------------------------------- state
   readonly property string home: Quickshell.env("HOME") || ""
@@ -40,14 +41,23 @@ BarWidget {
   property bool cliMissing: false
   property bool modelsMissing: false
   property string notesDir: ""
+  property string cliVersion: ""          // meeting-rec version, from `status --json`
+  property var recordings: []             // from `meeting-rec list --json`, validated
+  property string armedAudio: ""          // recording clicked once: the next click retranscribes it
   property double now: Date.now()
   property bool popupOpen: false
-  property bool starting: false           // between the click and the first "recording" state
+  property bool starting: false           // between the click and the first busy state
+  property bool startingWork: false       // ...for a retranscription rather than a recording
   property bool stateWatched: false       // the state file has been read at least once
 
   readonly property bool recording: recState === "recording"
   readonly property bool transcribing: recState === "transcribing"
   readonly property string elapsed: recording && startedAt > 0 ? formatDuration((now - startedAt) / 1000) : ""
+  // --review and retranscribe arrived in meeting-rec 0.2.0 and 0.3.0.
+  readonly property bool canReview: atLeast(cliVersion, [0, 2, 0])
+  readonly property bool canRetranscribe: atLeast(cliVersion, [0, 3, 0])
+  readonly property bool canStart: cliChecked && !cliMissing && !modelsMissing
+    && (recState === "idle" || recState === "error") && !starting
 
   // Nerd Font (Material Design) glyphs.
   readonly property string glyphIdle: String.fromCodePoint(0xF0EC3)       // record-circle-outline
@@ -59,8 +69,18 @@ BarWidget {
   readonly property string glyphFolder: String.fromCodePoint(0xF0770)     // folder-open
   readonly property string glyphDoctor: String.fromCodePoint(0xF04D9)     // stethoscope
   readonly property string glyphDownload: String.fromCodePoint(0xF01DA)   // download
+  readonly property string glyphRedo: String.fromCodePoint(0xF0450)       // refresh
 
   function close() { popupOpen = false }
+
+  function atLeast(version, wanted) {
+    var v = String(version || "").split(".")
+    for (var i = 0; i < wanted.length; i++) {
+      var n = parseInt(v[i], 10) || 0
+      if (n !== wanted[i]) return n > wanted[i]
+    }
+    return true
+  }
 
   function formatDuration(sec) {
     var s = Math.max(0, Math.floor(sec))
@@ -77,6 +97,48 @@ BarWidget {
   function validNote(p) {
     var s = String(p || "")
     return s.length < 1024 && s.charAt(0) === "/" && /\.md$/.test(s) && !/[\u0000-\u001f]/.test(s)
+  }
+
+  // Only absolute paths to an audio file meeting-rec reads, without control characters.
+  function validAudio(p) {
+    var s = String(p || "")
+    return s.length < 1024 && s.charAt(0) === "/" && /\.(wav|flac|ogg|opus|mp3|m4a|mp4|webm)$/i.test(s)
+      && !/[\u0000-\u001f]/.test(s)
+  }
+
+  function applyRecordings(text) {
+    var list = null
+    try {
+      var raw = String(text || "").trim()
+      if (raw.length > 0 && raw.length < 200000) list = JSON.parse(raw)
+    } catch (e) {
+      list = null
+    }
+    var clean = []
+    if (Array.isArray(list)) {
+      for (var i = 0; i < list.length && clean.length < 8; i++) {
+        var r = list[i]
+        if (!r || typeof r !== "object" || !validAudio(r.audio)) continue
+        var t = Date.parse(String(r.started_at || ""))
+        var d = parseInt(String(r.duration), 10)
+        clean.push({
+          audio: String(r.audio),
+          name: clip(r.name, 80),
+          startedAt: isFinite(t) ? t : 0,
+          duration: isFinite(d) && d >= 0 ? d : -1,
+          hasNote: validNote(r.note)
+        })
+      }
+    }
+    recordings = clean
+    if (armedAudio !== "" && !clean.some(function(r) { return r.audio === armedAudio })) armedAudio = ""
+  }
+
+  function recordingLabel(r) {
+    var when = r.startedAt > 0
+      ? new Date(r.startedAt).toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat) : "?"
+    var label = strings.t("recording.row").arg(when).arg(r.duration >= 0 ? formatDuration(r.duration) : "?").arg(r.name)
+    return r.hasNote ? label : strings.t("recording.noNote").arg(label)
   }
 
   function applyState(text) {
@@ -101,7 +163,7 @@ BarWidget {
     var clean = []
     for (var i = 0; i < w.length; i++) clean.push(clip(w[i], 400))
     warnings = clean
-    if (recState !== "idle" && recState !== "error") starting = false
+    if (recState !== "idle" && recState !== "error") { starting = false; startingWork = false }
     // A stale "recording" left by a crash is corrected by `meeting-rec status`,
     // which runs on every state change (onRecStateChanged).
   }
@@ -120,6 +182,27 @@ BarWidget {
     if (!statusProcess.running) statusProcess.running = true
   }
 
+  function listRecordings() {
+    if (canRetranscribe && !listProcess.running) listProcess.running = true
+  }
+
+  // Options shared by start and retranscribe; every value comes from a fixed list or a number.
+  function tuningArgs() {
+    var args = ["--language", language]
+    if (speakers > 0) args.push("--speakers", String(speakers))
+    if (!diarize) args.push("--no-diarize")
+    if (canReview) args.push(review ? "--review" : "--no-review")
+    return args
+  }
+
+  // meeting-rec runs as a transient user service, so closing the bar or the shell does not
+  // stop a recording or a transcription.
+  function runService(args) {
+    Quickshell.execDetached(["systemd-run", "--user", "--collect", "--quiet", "--unit=meeting-rec",
+                             "--setenv=PATH=" + (Quickshell.env("PATH") || "/usr/bin"), "meeting-rec"]
+                            .concat(args))
+  }
+
   function runInTerminal(command) {
     // Fixed command strings only: nothing read from files is interpolated here.
     Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", command])
@@ -127,14 +210,22 @@ BarWidget {
 
   function start() {
     if (!cliChecked || cliMissing || recording || transcribing || starting) return
-    var cmd = ["systemd-run", "--user", "--collect", "--quiet", "--unit=meeting-rec",
-               "--setenv=PATH=" + (Quickshell.env("PATH") || "/usr/bin"),
-               "meeting-rec", "start", "--notify", "--language", language]
-    if (speakers > 0) cmd.push("--speakers", String(speakers))
-    if (!diarize) cmd.push("--no-diarize")
     starting = true
     startTimeout.restart()
-    Quickshell.execDetached(cmd)
+    runService(["start", "--notify"].concat(tuningArgs()))
+    close()
+  }
+
+  // First click arms the row, the second one starts: a retranscription replaces the note
+  // and keeps the processor busy for a while.
+  function retranscribe(audio) {
+    if (!canStart || !canRetranscribe || !validAudio(audio)) return
+    if (armedAudio !== audio) { armedAudio = audio; return }
+    armedAudio = ""
+    starting = true
+    startingWork = true
+    startTimeout.restart()
+    runService(["retranscribe", "--notify"].concat(tuningArgs()).concat(["--", audio]))
     close()
   }
 
@@ -145,7 +236,7 @@ BarWidget {
 
   function toggle() {
     if (recording) stop()
-    else if ((recState === "idle" || recState === "error") && cliChecked && !cliMissing && !modelsMissing) start()
+    else if (canStart) start()
     else popupOpen = !popupOpen
   }
 
@@ -203,6 +294,7 @@ BarWidget {
       try {
         var obj = JSON.parse(String(statusOut.text || "").trim().split("\n").pop())
         root.modelsMissing = Array.isArray(obj.models_missing) && obj.models_missing.length > 0
+        root.cliVersion = /^[0-9]+(\.[0-9]+){0,3}$/.test(String(obj.version || "")) ? String(obj.version) : ""
         var dir = String(obj.notes_dir || "")
         root.notesDir = dir.length < 1024 && dir.charAt(0) === "/" ? dir : ""
         root.applyState(JSON.stringify(obj))
@@ -210,8 +302,21 @@ BarWidget {
     }
   }
 
+  // Recordings, read only while the card is open: an idle widget runs nothing.
+  Process {
+    id: listProcess
+    running: false
+    command: ["sh", "-c", "command -v meeting-rec >/dev/null 2>&1 || exit 127; exec meeting-rec list --json --limit 8"]
+    stdout: StdioCollector { id: listOut; waitForEnd: true }
+    onExited: function(exitCode) { root.applyRecordings(exitCode === 0 ? listOut.text : "") }
+  }
+
   Component.onCompleted: probe()
-  onPopupOpenChanged: if (popupOpen) probe()
+  onPopupOpenChanged: {
+    armedAudio = ""
+    if (popupOpen) { probe(); listRecordings() }
+  }
+  onCanRetranscribeChanged: if (popupOpen) listRecordings()
   onRecStateChanged: probe()
 
   // Elapsed time, only while recording.
@@ -235,7 +340,7 @@ BarWidget {
   Timer {
     id: startTimeout
     interval: 8000
-    onTriggered: { root.starting = false; root.probe() }
+    onTriggered: { root.starting = false; root.startingWork = false; root.probe() }
   }
 
   // ---------------------------------------------------------------- bar button
@@ -247,7 +352,7 @@ BarWidget {
     dimmed: root.cliChecked && root.cliMissing
     text: root.recording ? root.glyphRec + " " + root.elapsed
       : root.transcribing ? root.glyphWork + " " + root.progress + "%"
-      : root.starting ? root.glyphRec
+      : root.starting ? (root.startingWork ? root.glyphWork : root.glyphRec)
       : root.recState === "error" ? root.glyphAlert
       : root.glyphIdle
     tooltipText: root.popupOpen ? ""
@@ -305,7 +410,7 @@ BarWidget {
         width: parent.width
         visible: !root.cliMissing
         textFormat: Text.PlainText
-        text: strings.t("settings").arg(root.language)
+        text: strings.t(root.review && root.canReview ? "settings.review" : "settings").arg(root.language)
           .arg(root.speakers > 0 ? String(root.speakers) : strings.t("speakers.auto"))
         color: Commons.Color.popups.text
         opacity: 0.7
@@ -389,6 +494,45 @@ BarWidget {
         leftAlign: true
         onClicked: root.openFolder()
       }
+
+      // Past recordings, to transcribe again with the current settings
+      Text {
+        width: parent.width
+        visible: root.canRetranscribe && root.canStart && root.recordings.length > 0
+        topPadding: Style.space(6)
+        textFormat: Text.PlainText
+        text: strings.t("recordings.title")
+        color: Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+        font.bold: true
+      }
+      Repeater {
+        model: root.canRetranscribe && root.canStart ? root.recordings : []
+        delegate: Button {
+          required property var modelData
+          width: column.width
+          iconText: root.glyphRedo
+          text: root.armedAudio === modelData.audio
+            ? strings.t("action.confirmRetranscribe").arg(modelData.name)
+            : root.recordingLabel(modelData)
+          active: root.armedAudio === modelData.audio
+          leftAlign: true
+          onClicked: root.retranscribe(modelData.audio)
+        }
+      }
+      Text {
+        width: parent.width
+        visible: root.armedAudio !== ""
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: strings.t("recordings.hint")
+        color: Commons.Color.popups.text
+        opacity: 0.7
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body * 0.9
+      }
+
       Button {
         width: parent.width
         visible: !root.cliMissing

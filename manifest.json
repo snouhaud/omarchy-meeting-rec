@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.snouhaud.meeting-rec",
   "name": "Meeting recorder",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "author": "Stéphane NOUHAUD (snouhaud)",
   "license": "MIT",
   "description": "Record a meeting (your microphone and the computer's sound) from the bar, and get a local transcript with speakers separated, as a Markdown note.",
@@ -21,7 +21,8 @@
     "defaults": {
       "language": "fr",
       "speakers": 0,
-      "diarize": true
+      "diarize": true,
+      "review": false
     },
     "schema": [
       {
@@ -52,6 +53,13 @@
         "type": "boolean",
         "label": "Separate participants",
         "defaultValue": true
+      },
+      {
+        "key": "review",
+        "type": "boolean",
+        "label": "Review with the local LLM",
+        "defaultValue": false,
+        "description": "Corrects jargon with an LLM running on this computer (meeting-rec review_url, llama.cpp by default). Needs meeting-rec 0.2.0 or later."
       }
     ]
   }

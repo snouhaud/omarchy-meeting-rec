@@ -18,9 +18,15 @@
   "action.install": "Install meeting-rec",
   "action.models": "Download the models",
   "alert.missing": "meeting-rec is not installed. It records and transcribes on this computer (uv needed, installed if missing).",
-  "alert.models": "The transcription models (about 200 MB) are not downloaded yet.",
+  "alert.models": "The transcription models (about 2 GB) are not downloaded yet.",
   "warnings": "Before speaking:",
   "hint": "Warn participants before recording. Use the app's default speaker so the other side is recorded.",
   "settings": "Language: %1 · Participants: %2",
-  "speakers.auto": "detected"
+  "speakers.auto": "detected",
+  "settings.review": "Language: %1 · Participants: %2 · LLM review",
+  "recordings.title": "Transcribe again",
+  "recording.row": "%1 · %2 · %3",
+  "recording.noNote": "%1 (no note)",
+  "action.confirmRetranscribe": "Click again to transcribe “%1”",
+  "recordings.hint": "Uses the current settings. The note is replaced; the previous one is kept beside it (.ancien.md)."
 }

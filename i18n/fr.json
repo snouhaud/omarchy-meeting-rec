@@ -18,9 +18,15 @@
   "action.install": "Installer meeting-rec",
   "action.models": "Télécharger les modèles",
   "alert.missing": "meeting-rec n'est pas installé. Il enregistre et transcrit sur cet ordinateur (uv nécessaire, installé s'il manque).",
-  "alert.models": "Les modèles de transcription (environ 200 Mo) ne sont pas encore téléchargés.",
+  "alert.models": "Les modèles de transcription (environ 2 Go) ne sont pas encore téléchargés.",
   "warnings": "Avant de parler :",
   "hint": "Prévenir les participants avant d'enregistrer. Choisir le haut-parleur « Par défaut » dans l'application, pour que l'autre côté soit enregistré.",
   "settings": "Langue : %1 · Participants : %2",
-  "speakers.auto": "détectés"
+  "speakers.auto": "détectés",
+  "settings.review": "Langue : %1 · Participants : %2 · Relecture LLM",
+  "recordings.title": "Retranscrire",
+  "recording.row": "%1 · %2 · %3",
+  "recording.noNote": "%1 (sans note)",
+  "action.confirmRetranscribe": "Cliquer à nouveau pour retranscrire « %1 »",
+  "recordings.hint": "Avec les réglages actuels. La note est remplacée, l'ancienne est gardée à côté (.ancien.md)."
 }
